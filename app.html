@@ -4260,7 +4260,15 @@ async function carregarUCs() {
     try {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc =
         'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-      const pdf = await window.pdfjsLib.getDocument(doc_.driveUrl).promise;
+      // Fontes do próprio pdf.js em vez das do computador: muitos PDFs não incorporam
+      // Helvetica/Courier e uma "Helvetica" local defeituosa mostrava texto ilegível.
+      const pdf = await window.pdfjsLib.getDocument({
+        url: doc_.driveUrl,
+        useSystemFonts: false,
+        standardFontDataUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/standard_fonts/',
+        cMapUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/',
+        cMapPacked: true
+      }).promise;
       conteudo.innerHTML = '';
 
       // Lazy-render: só renderiza páginas quando ficam visíveis (poupa RAM no mobile)
