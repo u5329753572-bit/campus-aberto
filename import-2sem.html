@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="UTF-8">
+<meta name="robots" content="noindex">
+<title>Importar Provas 2.º Semestre · CampusAberto</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 960px; margin: 40px auto; padding: 0 20px; background: #f8fafc; color: #1e293b; }
+  h1 { color: #0b2a4a; font-size: 1.4rem; }
+  p.nota { font-size: .85rem; color: #475569; }
+  #estado { padding: 12px 16px; border-radius: 8px; background: #e0f2fe; color: #075985; margin: 16px 0; font-size: .9rem; }
+  #estado.err { background: #fee2e2; color: #b91c1c; }
+  #estado.ok  { background: #dcfce7; color: #166534; }
+  button { padding: 10px 22px; border: none; border-radius: 6px; background: #0b2a4a; color: #fff; font-size: .9rem; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  table { width: 100%; border-collapse: collapse; font-size: .8rem; margin-top: 20px; }
+  th { background: #0b2a4a; color: #fff; padding: 8px; text-align: left; }
+  td { padding: 7px 8px; border-bottom: 1px solid #e2e8f0; }
+  tr.added { background: #f0fdf4; }
+  tr.skip  { background: #fff7ed; color: #78350f; }
+  tr.err   { background: #fef2f2; color: #b91c1c; }
+  #log { margin-top: 16px; font-size: .78rem; color: #64748b; white-space: pre-wrap; max-height: 260px; overflow-y: auto; background: #f1f5f9; padding: 10px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<h1>📅 Importar Provas do 2.º Semestre · 2026/2027</h1>
+<p class="nota">Fonte: Calendário de Provas 2026/27, 2.º Semestre (UAb). Datas iguais em Avaliação Contínua e Exame. Horas de Portugal continental.
+Se a UC já existir na app (mesmo nome), as datas ficam ligadas a ela. Se não existir, é criada no 2.º semestre do ano indicado.
+Datas já existentes (mesma UC, tipo e data/hora) são ignoradas, por isso podes correr isto mais do que uma vez.</p>
+<div id="estado">A verificar autenticação…</div>
+<button id="btn" onclick="importar()" disabled>Importar provas</button>
+<table>
+  <thead><tr><th>Código</th><th>UC</th><th>Ano</th><th>Minor</th><th>Global/Exame</th><th>Recurso</th><th>Estado</th></tr></thead>
+  <tbody id="tbody"></tbody>
+</table>
+<div id="log"></div>
+
+<script type="module">
+import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+import { getFirestore, collection, getDocs, addDoc, serverTimestamp }
+  from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+const cfg = {
+  apiKey: "AIzaSyBr_65cDdW0n5JI2f8LFBnkQsmFTYcW6ak",
+  authDomain: "uab-comunidade.firebaseapp.com",
+  projectId: "uab-comunidade"
+};
+const fbApp = getApps().length ? getApps()[0] : initializeApp(cfg);
+const auth  = getAuth(fbApp);
+const db    = getFirestore(fbApp);
+
+const CPA = 'Ciência Política e Administrativa';
+// [código, nome, ano, ordem, minor, Global/Exame, Recurso]
+const UCS = [
+  // 2.º Ano · obrigatórias
+  ['41039','Metodologia das Ciências Sociais: Métodos Quantitativos',2,1,'','2027-06-18T10:00','2027-07-19T16:00'],
+  ['41052','Psicologia Social',                                     2,2,'','2027-06-23T10:00','2027-07-23T16:00'],
+  ['41071','História Económica e Social',                           2,3,'','2027-06-14T10:00','2027-07-13T16:00'],
+  // 2.º Ano · opcionais maior
+  ['41024','Elites e Movimentos Sociais',                           2,4,'','2027-06-16T10:00','2027-07-15T16:00'],
+  ['41027','Globalização, Cidadania e Identidades',                 2,5,'','2027-06-28T10:00','2027-07-26T16:00'],
+  ['41104','Ambiente, Saúde e Bem-Estar',                           2,6,'','2027-06-30T10:00','2027-07-28T16:00'],
+  ['41105','Sociedade, Género e Poder',                             2,7,'','2027-06-21T10:00','2027-07-21T16:00'],
+  // 3.º Ano · minor CPA
+  ['41015','Ciência da Administração',                              3,1,CPA,'2027-06-15T10:00','2027-07-12T13:00'],
+  ['41022','Direito Constitucional Comparado',                      3,2,CPA,'2027-06-17T13:00','2027-07-16T10:00'],
+  ['41043','Organizações Políticas',                                3,3,CPA,'2027-06-22T13:00','2027-07-20T13:00'],
+  ['41055','Sistemas de Poder',                                     3,4,CPA,'2027-06-25T10:00','2027-07-22T16:00'],
+  ['41068','Teoria Política',                                       3,5,CPA,'2027-07-01T13:00','2027-07-27T10:00'],
+];
+
+const log = s => { const el=document.getElementById('log'); el.textContent += s + '\n'; el.scrollTop = el.scrollHeight; };
+const estado = (msg, cls='') => { const el=document.getElementById('estado'); el.textContent=msg; el.className=cls; };
+const fmt = iso => iso.slice(8,10)+'/'+iso.slice(5,7)+'/'+iso.slice(0,4)+' '+iso.slice(11,16);
+const norm = s => (s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'')
+  .replace(/[^a-z0-9\s]/g,' ').replace(/\s+/g,' ').trim();
+
+// Pré-visualização
+const tbody = document.getElementById('tbody');
+UCS.forEach(([c,n,ano,,minor,g,r], i) => {
+  tbody.insertAdjacentHTML('beforeend', `<tr id="r${i}"><td>${c}</td><td>${n}</td><td>${ano}.º</td><td>${minor||'—'}</td><td>${fmt(g)}</td><td>${fmt(r)}</td><td>por importar</td></tr>`);
+});
+
+onAuthStateChanged(auth, user => {
+  if (!user) { estado('Não estás autenticada. Inicia sessão na app e volta a esta página.', 'err'); return; }
+  estado(`Autenticada como ${user.email}. Confere a tabela e carrega em "Importar provas".`, 'ok');
+  document.getElementById('btn').disabled = false;
+});
+
+window.importar = async function() {
+  const btn = document.getElementById('btn');
+  btn.disabled = true;
+  estado('A carregar UCs e datas existentes…');
+  try {
+    const ucsSnap = await getDocs(collection(db, 'ucs'));
+    const ucs = []; ucsSnap.forEach(d => ucs.push({ id:d.id, ...d.data() }));
+    const datasSnap = await getDocs(collection(db, 'datas'));
+    const existentes = []; datasSnap.forEach(d => existentes.push(d.data()));
+    log(`✓ ${ucs.length} UCs e ${existentes.length} datas existentes`);
+
+    let ucsCriadas = 0, add = 0, skip = 0, err = 0;
+    for (const [i, [codigo, nome, ano, ordem, minor, isoNormal, isoRecurso]] of UCS.entries()) {
+      const row = document.getElementById('r'+i);
+      const cel = row.lastElementChild;
+      const msgs = [];
+      let ucId;
+      const ja = ucs.find(u => norm(u.nome) === norm(nome));
+      if (ja) {
+        ucId = ja.id;
+        msgs.push(`UC já existia (${ja.ano||'?'}.º ano, ${ja.semestre||'?'}.º sem.)`);
+        log(`↩ UC ${codigo} já existe (${ja.id})`);
+      } else {
+        try {
+          const payload = { nome, ano, semestre:2, ordem, oculta:false, criadoEm:serverTimestamp() };
+          if (minor) payload.minor = minor;
+          const ref = await addDoc(collection(db,'ucs'), payload);
+          ucId = ref.id; ucsCriadas++;
+          ucs.push({ id:ucId, nome, ano, semestre:2 });
+          msgs.push('UC criada');
+          log(`✓ UC criada ${codigo} ${nome}`);
+        } catch(e) {
+          err++; row.className='err'; cel.textContent='Erro UC: '+e.message.slice(0,40);
+          log(`✗ UC ${codigo}: ${e.message}`); continue;
+        }
+      }
+      for (const [tipo, iso, epoca] of [['Global/Exame', isoNormal, 'Época normal'], ['Recurso', isoRecurso, 'Época de recurso']]) {
+        const dup = existentes.some(e => e.ucId === ucId && e.tipo === tipo && (e.dataIso||'').slice(0,16) === iso);
+        if (dup) { skip++; msgs.push(`${tipo}: já existia`); log(`↩ ${tipo} ${codigo} já existe`); continue; }
+        const dado = { titulo:nome, tipo, ucId, ucNome:nome, dataIso:iso, descricao:`${epoca} — ${codigo}`,
+                       link:'', ano:String(ano), semestre:'2', criadoEm:serverTimestamp() };
+        if (minor) dado.minor = minor;
+        try {
+          await addDoc(collection(db,'datas'), dado);
+          existentes.push(dado); add++;
+          msgs.push(`${tipo}: adicionada`);
+          log(`✓ ${tipo} ${codigo} ${iso}`);
+        } catch(e) { err++; msgs.push(`${tipo}: ERRO`); log(`✗ ${tipo} ${codigo}: ${e.message}`); }
+      }
+      row.className = msgs.some(m => m.includes('ERRO')) ? 'err' : (msgs.some(m => m.includes('adicionada')) ? 'added' : 'skip');
+      cel.textContent = msgs.join(' · ');
+    }
+    estado(`Concluído: ${ucsCriadas} UCs criadas, ${add} datas adicionadas, ${skip} já existiam, ${err} erros.`, err ? 'err' : 'ok');
+  } catch(e) {
+    estado('Erro: ' + e.message, 'err'); log('✗ ' + e.message);
+    btn.disabled = false;
+  }
+};
+</script>
+</body>
+</html>
