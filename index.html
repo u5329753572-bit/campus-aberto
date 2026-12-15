@@ -475,7 +475,34 @@
       </div>
       <div class="field">
         <label for="reg-tel">Telemóvel</label>
-        <input type="tel" id="reg-tel" placeholder="+351 9XX XXX XXX" autocomplete="tel" required/>
+        <div style="display:flex;gap:8px">
+          <select id="reg-pais" aria-label="Indicativo do país" style="flex:0 0 auto;max-width:42%;padding:0 8px;border:1px solid #d1d5db;border-radius:8px;font:inherit;background:#fff">
+            <option value="PT" selected>Portugal +351</option>
+            <option value="BR">Brasil +55</option>
+            <option value="AO">Angola +244</option>
+            <option value="MZ">Moçambique +258</option>
+            <option value="CV">Cabo Verde +238</option>
+            <option value="GW">Guiné-Bissau +245</option>
+            <option value="ST">São Tomé e Príncipe +239</option>
+            <option value="TL">Timor-Leste +670</option>
+            <option value="MO">Macau +853</option>
+            <option value="ES">Espanha +34</option>
+            <option value="FR">França +33</option>
+            <option value="CH">Suíça +41</option>
+            <option value="LU">Luxemburgo +352</option>
+            <option value="GB">Reino Unido +44</option>
+            <option value="IE">Irlanda +353</option>
+            <option value="DE">Alemanha +49</option>
+            <option value="BE">Bélgica +32</option>
+            <option value="NL">Países Baixos +31</option>
+            <option value="IT">Itália +39</option>
+            <option value="US">EUA / Canadá +1</option>
+            <option value="VE">Venezuela +58</option>
+            <option value="ZZ">Outro (escrever com +)</option>
+          </select>
+          <input type="tel" id="reg-tel" placeholder="912 345 678" autocomplete="tel-national" required style="flex:1;min-width:0"/>
+        </div>
+        <div id="reg-tel-ajuda" style="font-size:.75rem;color:#6b7280;margin-top:4px">Número de telemóvel associado ao teu WhatsApp. Se for estrangeiro, escolhe o país ou escreve o número começado por +.</div>
       </div>
       <div class="field">
         <label for="reg-pass">Password</label>
@@ -570,18 +597,80 @@
     } finally { setLoading('btn-login', false); }
   };
 
+  // ── Validação do telemóvel (Portugal e estrangeiro) ─────────────────────────
+  // Usa libphonenumber-js (regras de numeração de cada país). Se a biblioteca
+  // não carregar, aplica uma validação básica. Devolve o número em formato
+  // internacional E.164 (+351912345678) ou uma mensagem de erro.
+  let _libTel = null;
+  async function carregarLibTel() {
+    if (_libTel) return _libTel;
+    try {
+      _libTel = await import('https://cdn.jsdelivr.net/npm/libphonenumber-js@1.13.18/max/+esm');
+    } catch (_) { _libTel = false; }
+    return _libTel;
+  }
+  carregarLibTel();
+
+  async function validarTelemovel(bruto, pais) {
+    let t = (bruto || '').trim().replace(/[\s.\-()]/g, '');
+    if (t.startsWith('00')) t = '+' + t.slice(2);
+    if (!t) return { erro: 'Indica o número de telemóvel.' };
+    if (!/^\+?\d+$/.test(t)) return { erro: 'O número só pode ter algarismos (e o + inicial).' };
+    if (pais === 'ZZ' && !t.startsWith('+')) {
+      return { erro: 'Escolheste "Outro": escreve o número completo começado por + e o indicativo do país.' };
+    }
+    const lib = await carregarLibTel();
+    if (lib) {
+      const n = lib.parsePhoneNumberFromString(t, pais === 'ZZ' ? undefined : pais);
+      if (!n || !n.isValid()) {
+        if (n && n.countryCallingCode === '351') {
+          return { erro: 'Número português inválido. Deve ter 9 algarismos e começar por 9 (ex.: 912 345 678).' };
+        }
+        return { erro: 'Número inválido para o país escolhido. Confirma o país e os algarismos.' };
+      }
+      const tipo = n.getType();
+      if (tipo && !['MOBILE', 'FIXED_LINE_OR_MOBILE', 'PERSONAL_NUMBER'].includes(tipo)) {
+        return { erro: 'Indica um número de telemóvel (o do teu WhatsApp), não um número fixo.' };
+      }
+      return { e164: n.number };
+    }
+    // Validação básica de recurso
+    if (t.startsWith('+')) {
+      if (t.startsWith('+351')) {
+        return /^\+3519\d{8}$/.test(t) ? { e164: t } : { erro: 'Número português inválido. Deve ter 9 algarismos e começar por 9.' };
+      }
+      return /^\+[1-9]\d{7,14}$/.test(t) ? { e164: t } : { erro: 'Número internacional inválido.' };
+    }
+    if (pais === 'PT') {
+      return /^9\d{8}$/.test(t) ? { e164: '+351' + t } : { erro: 'Número português inválido. Deve ter 9 algarismos e começar por 9 (ex.: 912 345 678).' };
+    }
+    return { erro: 'Escreve o número completo começado por + e o indicativo do país.' };
+  }
+
+  const _exemplosTel = { PT: '912 345 678', BR: '11 91234 5678', GB: '07400 123456', FR: '06 12 34 56 78', CH: '078 123 45 67', ZZ: '+XXX ...' };
+  document.getElementById('reg-pais')?.addEventListener('change', e => {
+    document.getElementById('reg-tel').placeholder = _exemplosTel[e.target.value] || 'Número de telemóvel';
+  });
+
   window.fazerRegisto = async function() {
     const nome  = document.getElementById('reg-nome').value.trim();
     const email = document.getElementById('reg-email').value.trim();
-    const tel   = document.getElementById('reg-tel').value.trim();
+    const telBruto = document.getElementById('reg-tel').value.trim();
+    const pais  = document.getElementById('reg-pais')?.value || 'PT';
     const senha = document.getElementById('reg-pass').value;
-    if (!nome || !email || !tel || !senha) { mostrarMsg('msg-registo', 'Preenche todos os campos obrigatórios.', 'erro'); return; }
+    if (!nome || !email || !telBruto || !senha) { mostrarMsg('msg-registo', 'Preenche todos os campos obrigatórios.', 'erro'); return; }
     if (!/^\d{5,7}@estudante\.uab\.pt$/.test(email)) {
       mostrarMsg('msg-registo', 'O email deve ter o formato 123456@estudante.uab.pt ou 1234567@estudante.uab.pt.', 'erro'); return;
     }
+    const vt = await validarTelemovel(telBruto, pais);
+    if (vt.erro) { mostrarMsg('msg-registo', vt.erro, 'erro'); return; }
+    const tel = vt.e164;
     if (senha.length < 8) { mostrarMsg('msg-registo', 'A password deve ter pelo menos 8 caracteres.', 'erro'); return; }
     try {
-          const telQ = query(collection(db, 'utilizadores'), where('tel', '==', tel));
+          // Procura também os formatos antigos (sem +351, com 351 sem +)
+          const variantes = [tel, tel.slice(1)];
+          if (tel.startsWith('+351')) variantes.push(tel.slice(4));
+          const telQ = query(collection(db, 'utilizadores'), where('tel', 'in', variantes));
           const telSnap = await getDocs(telQ);
           if (!telSnap.empty) { mostrarMsg('msg-registo', 'Este número de telemóvel já está registado.', 'erro'); return; }
         } catch(_) {}
